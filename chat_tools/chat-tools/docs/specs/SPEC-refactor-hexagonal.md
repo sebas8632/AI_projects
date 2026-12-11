@@ -78,7 +78,7 @@ tests/
 **Las tres decisiones clave:**
 
 1. **El LLM es un puerto** (`LLMClient`). El agente orquesta; el adaptador de OpenAI traduce. Cambiar de proveedor o de API (Chat Completions → Responses, o un modelo local) toca un solo archivo.
-2. **Las tools dependen de puertos, no de librerías.** `QuerySpendingTool` recibe un `TransactionRepository`; `ExchangeRateTool` recibe un `ExchangeRateProvider`. SQL y HTTP viven en `infrastructure`.
+2. **Las tools dependen de puertos, no de librerías.** `QuerySpendingTool` recibe un `TransactionRepository`; `ExchangeRateTool` recibe un `ExchangeRateProvider`. SQL y HTTP viven en `infrastructure`. Cada adaptador (y cada fake de pruebas) **hereda explícitamente** del puerto que implementa, para que la relación sea visible en el código y un type checker pueda validar las firmas.
 3. **Un único composition root** (`api/dependencies.py`) decide qué implementación concreta se usa. Los tests lo sobrescriben con fakes.
 
 ---
@@ -292,6 +292,8 @@ class LLMClient(Protocol):
     ) -> LLMTurn: ...
 ```
 
+**Convención de implementación:** los puertos son `Protocol`, pero toda clase concreta que los implemente (adaptadores de `infrastructure` y fakes de `tests/fakes.py`) declara la herencia: `class SqlAlchemyTransactionRepository(TransactionRepository)`. Python no valida firmas en runtime; la herencia explícita documenta el contrato y permite que un type checker lo verifique si se adopta en el futuro (fuera de alcance: no se añade `mypy`/`pyright`).
+
 El puerto `LLMClient` fija internamente `response_format=FinalAnswer` y `parallel_tool_calls=False`; son detalles del adaptador, no del agente.
 
 ### 5.5 Mapeo errores → HTTP (`app/api/error_handlers.py`)
@@ -375,7 +377,7 @@ El agente **no** importa `openai`, `sqlalchemy`, `httpx`, `fastapi` ni `core`.
 - `create_engine(database_url: str) -> AsyncEngine` (`pool_pre_ping=True`).
 - `create_session_factory(engine) -> async_sessionmaker[AsyncSession]` (`expire_on_commit=False`).
 
-**`transaction_repository.py`** — `SqlAlchemyTransactionRepository(session: AsyncSession)`:
+**`transaction_repository.py`** — `SqlAlchemyTransactionRepository(TransactionRepository)`, constructor `(session: AsyncSession)`:
 - SQL como constante de módulo, **parametrizada** (nunca f-strings):
   ```sql
   SELECT category, COUNT(*) AS count, COALESCE(SUM(amount_cop), 0) AS total_cop
@@ -391,14 +393,14 @@ El agente **no** importa `openai`, `sqlalchemy`, `httpx`, `fastapi` ni `core`.
 
 ### 6.8 `app/infrastructure/fx/er_api_provider.py`
 - `ErApiResponse(BaseModel)` (DTO externo, **no** es un modelo de dominio): `result: Literal["success"]`, `base_code: str`, `time_last_update_utc: str`, `rates: dict[str, float]`.
-- `ErApiExchangeRateProvider(http: httpx.AsyncClient)`:
+- `ErApiExchangeRateProvider(ExchangeRateProvider)`, constructor `(http: httpx.AsyncClient)`:
   - `GET /latest/{base}`, `raise_for_status()`, valida con `ErApiResponse`.
   - Moneda destino ausente → `ExchangeRateUnavailableError(f"Currency {target} is not supported")`.
   - `httpx.HTTPError` y `ValidationError` se envuelven en `ExchangeRateUnavailableError`.
   - Devuelve `ExchangeRate` de dominio.
 
 ### 6.9 `app/infrastructure/llm/openai_client.py`
-`OpenAIChatClient(client: AsyncOpenAI, model: str)` implementa `LLMClient`:
+`OpenAIChatClient(LLMClient)`, constructor `(client: AsyncOpenAI, model: str)`:
 - Convierte `Message` → dicts de OpenAI (incluyendo `tool_calls` y `tool_call_id`).
 - Convierte `ToolDefinition` → `openai.pydantic_function_tool(def.args_model, name=def.name, description=def.description)`.
 - Llama `client.chat.completions.parse(model=..., messages=..., tools=..., response_format=FinalAnswer, parallel_tool_calls=False)`. Si `tools` está vacío, **omitir** `tools` y `parallel_tool_calls` (la API los rechaza vacíos).
@@ -463,6 +465,7 @@ Más `[tool.ruff]` con `line-length = 100` y reglas `E,F,I,UP,B`.
 Pirámide: muchos unit tests rápidos sin red ni DB, pocos de integración, uno de arquitectura.
 
 **`tests/fakes.py`**
+- Cada fake hereda explícitamente de su puerto (ver 5.4).
 - `FakeLLMClient(turns: list[LLMTurn])`: devuelve los turnos en orden y guarda las llamadas recibidas (`self.calls`) para aserciones.
 - `FakeTransactionRepository(summary | exception)` y `FakeExchangeRateProvider(rate | exception)`.
 

@@ -2,10 +2,11 @@ from collections.abc import Sequence
 from datetime import date
 
 from app.application.contracts import LLMTurn, Message, ToolDefinition
+from app.application.ports import ExchangeRateProvider, LLMClient, TransactionRepository
 from app.domain.models import Category, ExchangeRate, SpendingSummary
 
 
-class FakeLLMClient:
+class FakeLLMClient(LLMClient):
     """Returns the scripted turns in order and records every call it receives."""
 
     def __init__(self, turns: list[LLMTurn]) -> None:
@@ -22,7 +23,7 @@ class FakeLLMClient:
         return self._turns.pop(0)
 
 
-class FakeTransactionRepository:
+class FakeTransactionRepository(TransactionRepository):
     def __init__(
         self, summary: SpendingSummary | None = None, exception: Exception | None = None
     ) -> None:
@@ -40,7 +41,7 @@ class FakeTransactionRepository:
         return self._summary
 
 
-class FakeExchangeRateProvider:
+class FakeExchangeRateProvider(ExchangeRateProvider):
     def __init__(
         self, rate: ExchangeRate | None = None, exception: Exception | None = None
     ) -> None:
