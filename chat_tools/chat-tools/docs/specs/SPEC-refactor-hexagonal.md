@@ -8,7 +8,7 @@
 
 1. Lee este spec completo antes de tocar código.
 2. Ejecuta los pasos de la sección 9 **en orden**. No avances si el checkpoint del paso no pasa.
-3. Después de cada paso corre: `uv run pytest -q` y `uv run ruff check .` (instalar ruff en el paso 1). Si algo falla, corrígelo antes de seguir.
+3. Después de cada paso corre: `uv run pytest -q`, `uv run ruff check .` y `uv run mypy app tests` (instalar ruff y mypy en el paso 1). Si algo falla, corrígelo antes de seguir.
 4. Si el directorio es un repo git, haz un commit por paso con mensaje convencional (`refactor: ...`, `test: ...`, `docs: ...`). Nunca commitees `.env`.
 5. No cambies el contrato HTTP público (sección 3). No cambies el seed ni los datos de ejemplo.
 6. Código, comentarios, nombres de tests y mensajes de log en **inglés**. La documentación (`docs/`) en **español**.
@@ -292,7 +292,7 @@ class LLMClient(Protocol):
     ) -> LLMTurn: ...
 ```
 
-**Convención de implementación:** los puertos son `Protocol`, pero toda clase concreta que los implemente (adaptadores de `infrastructure` y fakes de `tests/fakes.py`) declara la herencia: `class SqlAlchemyTransactionRepository(TransactionRepository)`. Python no valida firmas en runtime; la herencia explícita documenta el contrato y permite que un type checker lo verifique si se adopta en el futuro (fuera de alcance: no se añade `mypy`/`pyright`).
+**Convención de implementación:** los puertos son `Protocol`, pero toda clase concreta que los implemente (adaptadores de `infrastructure` y fakes de `tests/fakes.py`) declara la herencia: `class SqlAlchemyTransactionRepository(TransactionRepository)`. Python no valida firmas en runtime; la herencia explícita documenta el contrato y `mypy` (ver 6.11) valida las firmas: si un adaptador o fake no coincide con su puerto, `make typecheck` falla.
 
 El puerto `LLMClient` fija internamente `response_format=FinalAnswer` y `parallel_tool_calls=False`; son detalles del adaptador, no del agente.
 
@@ -434,7 +434,7 @@ El agente **no** importa `openai`, `sqlalchemy`, `httpx`, `fastapi` ni `core`.
 
 **`compose.yaml`**: servicio `db` con `postgres:16`, variables `POSTGRES_USER=app`, `POSTGRES_PASSWORD=app`, `POSTGRES_DB=chat_tools`, puerto `"5433:5432"`, y **sin** montar `scripts/seed.sql` (el seed se carga por stdin; ver Makefile). Motivo: un Postgres local suele ocupar el 5432 y el montaje de archivos sueltos falla en algunos entornos con VM (Colima).
 
-**`Makefile`** (targets): `db-up` (`docker compose up -d` + esperar con `pg_isready`), `db-down` (`docker compose down -v`), `seed` (`docker compose exec -T db psql -U app -d chat_tools < scripts/seed.sql`), `db-reset` (`db-down db-up seed`), `run` (`uv run uvicorn app.main:create_app --factory --reload`), `test` (`uv run pytest -q -m "not integration"`), `test-all` (`uv run pytest -q`), `lint` (`uv run ruff check .`), `fmt` (`uv run ruff format .`).
+**`Makefile`** (targets): `db-up` (`docker compose up -d` + esperar con `pg_isready`), `db-down` (`docker compose down -v`), `seed` (`docker compose exec -T db psql -U app -d chat_tools < scripts/seed.sql`), `db-reset` (`db-down db-up seed`), `run` (`uv run uvicorn app.main:create_app --factory --reload`), `test` (`uv run pytest -q -m "not integration"`), `test-all` (`uv run pytest -q`), `lint` (`uv run ruff check .`), `fmt` (`uv run ruff format .`), `typecheck` (`uv run mypy app tests`).
 
 **`.env.example`**:
 ```
@@ -456,7 +456,7 @@ testpaths = ["tests"]
 pythonpath = ["."]
 markers = ["integration: needs a running Postgres (make db-up seed)"]
 ```
-Más `[tool.ruff]` con `line-length = 100` y reglas `E,F,I,UP,B`.
+Más `[tool.ruff]` con `line-length = 100` y reglas `E,F,I,UP,B`, y `[tool.mypy]` con `plugins = ["pydantic.mypy"]`, `python_version = "3.12"` y `warn_unused_ignores = true`.
 
 ---
 
@@ -492,7 +492,7 @@ Los tests de API usan `httpx.ASGITransport` (o `TestClient`) con `create_app(Set
 ## 8. Dependencias
 
 Ya instaladas: `fastapi`, `uvicorn[standard]`, `openai`, `sqlalchemy[asyncio]`, `asyncpg`, `httpx`, `pydantic-settings`, `pytest`, `pytest-asyncio`, `respx`.
-Añadir (dev): `ruff`. Ninguna otra.
+Añadir (dev): `ruff` y `mypy`. Ninguna otra.
 
 ---
 
@@ -560,7 +560,7 @@ Criterios de aceptación: los 6 diagramas existen; usan solo nombres que existen
 ## 11. Criterios de aceptación globales (Definition of Done)
 
 1. `make test` y `make test-all` pasan (el segundo con la DB levantada y el seed cargado).
-2. `make lint` sin errores.
+2. `make lint` y `make typecheck` sin errores.
 3. `test_dependency_rule` pasa y falla si se introduce a propósito `import sqlalchemy` en `app/application/`. (Comprobarlo una vez y revertir.)
 4. Con `make db-reset` y `make run`, esta petición:
    ```bash
